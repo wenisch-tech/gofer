@@ -1,0 +1,211 @@
+# Keep this at 1: the H2 file database tolerates a single writer, and agents' MCP sessions are held
+# in memory, so a second replica would not know the first one's sessions.
+replicaCount: 1
+
+# Recreate avoids two pods holding the H2 file at the same time during a rollout.
+strategy:
+  type: Recreate
+
+image:
+  registry: ghcr.io
+  repository: wenisch-tech/gofer
+  tag: latest
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+podAnnotations: {}
+
+# Agents hold event streams open. Gofer closes them after GOFER_SHUTDOWN_TIMEOUT (10s); this is the
+# hard limit Kubernetes allows on top of that.
+terminationGracePeriodSeconds: 30
+
+# Runs as the unprivileged user of the image (65532), with no capabilities and a read-only root
+# file system.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  runAsNonRoot: true
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+
+service:
+  type: ClusterIP
+  port: 8080
+  targetPort: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  # Binaries can be large and MCP event streams stay open, so a typical NGINX ingress needs:
+  #   nginx.ingress.kubernetes.io/proxy-body-size: "0"
+  #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  #   nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  #   nginx.ingress.kubernetes.io/proxy-buffering: "off"
+  annotations: {}
+  hosts:
+    - host: gofer.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+# The JVM, Spring and the HTTP/AI clients need about 500Mi at rest; uploads are streamed and add nothing.
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+# The H2 database with requests, agents and statistics, and the generated download signing key.
+# Without it all of that is lost when the pod restarts.
+persistence:
+  enabled: true
+  mountPath: /app/data
+  size: 1Gi
+  accessModes:
+    - ReadWriteOnce
+  storageClass: ""
+  existingClaim: ""
+
+# Scratch space for uploads: a file is staged here before it goes to S3. Make it at least as large as
+# your largest binary (GOFER_MAX_UPLOAD_SIZE, 4GB by default).
+tmp:
+  sizeLimit: 8Gi
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}
+
+# Application configuration. Values that are empty are left out of the pod's environment.
+env:
+  # Honor X-Forwarded-* headers from the ingress, so download links use the public https:// origin.
+  SERVER_FORWARD_HEADERS_STRATEGY: "framework"
+  APP_DATA_DIR: "/app/data"
+
+  # ── Storage ──────────────────────────────────────────────────────────────────────────────────
+  # The bucket the binaries live in. Created on first start when it does not exist.
+  S3_ENDPOINT_URL: ""            # e.g. http://minio.storage.svc:9000 (empty = AWS)
+  S3_REGION: "us-east-1"
+  S3_BUCKET: "gofer"
+  S3_PREFIX: "binaries"
+  S3_CREATE_BUCKET: "true"
+
+  # ── Agents ───────────────────────────────────────────────────────────────────────────────────
+  # The address agents use to reach Gofer; download links are built from it. Leave empty to derive it
+  # from each request (needs a correct X-Forwarded-* setup on the ingress).
+  GOFER_PUBLIC_URL: ""
+  GOFER_DOWNLOAD_URL_TTL: "1h"
+  # Sessions of agents that vanished without saying goodbye are dropped after this long.
+  GOFER_MCP_SESSION_IDLE_TIMEOUT: "30m"
+
+  # ── Catalog ──────────────────────────────────────────────────────────────────────────────────
+  # How often the bucket is scanned for files that were put there by other means (s3webui, mc, ...).
+  GOFER_SCAN_INTERVAL: "10m"
+  # Offer such files to agents without waiting for an approval. Off by default: approval is the guardrail.
+  GOFER_AUTO_APPROVE_DISCOVERED: "false"
+  GOFER_MAX_UPLOAD_SIZE: "4GB"
+
+  # ── Outbound TLS ─────────────────────────────────────────────────────────────────────────────
+  # Air-gapped sites usually run private CAs or self-signed certificates, so certificates of S3, the
+  # AI endpoint and the OIDC provider are not verified by default. Set to "false" to verify them,
+  # optionally with a PEM bundle of extra trusted CAs mounted into the pod.
+  GOFER_INSECURE_SKIP_TLS_VERIFY: "true"
+  GOFER_EXTRA_CA_CERTS: ""
+
+  # ── AI descriptions (optional) ───────────────────────────────────────────────────────────────
+  # Lets a model describe new binaries; the descriptions become the MCP tool descriptions agents
+  # read. Any OpenAI-compatible endpoint works (vLLM, Ollama, LiteLLM, Azure, OpenAI). Without it,
+  # descriptions are built from file inspection alone.
+  GOFER_AI_ENABLED: "false"
+  SPRING_AI_OPENAI_BASE_URL: ""   # include the version path, e.g. http://vllm.ai.svc:8000/v1
+  SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL: ""
+  # The API key belongs in `secrets` (SPRING_AI_OPENAI_API_KEY).
+
+  # ── Metrics ──────────────────────────────────────────────────────────────────────────────────
+  # Exposes /actuator/prometheus without a login (like the health endpoints). Off by default.
+  GOFER_METRICS_PROMETHEUS_ENABLED: "false"
+
+  # ── Web UI sign-in ───────────────────────────────────────────────────────────────────────────
+  # Default administrator, created on first start only. Change the password immediately.
+  ADMIN_EMAIL: "admin@gofer.local"
+  # Disable the sign-in of the web UI and treat every visitor as an administrator. Only use behind a
+  # trusted network boundary. Agent tokens are still required on /mcp, /a2a and /dl.
+  DISABLE_AUTHENTICATION: "false"
+  # OIDC / Keycloak (optional)
+  OIDC_ENABLED: "false"
+  OIDC_PROVIDER_NAME: "Single Sign-On"
+  OIDC_CLIENT_ID: ""
+  OIDC_ISSUER_URI: ""
+  OIDC_REQUIRED_ROLE: ""
+  OIDC_ADDITIONAL_SCOPES: ""
+  OIDC_CREATEUSERS: "true"
+  # More than one provider:
+  # OIDC_PROVIDERS_0_NAME: "Company SSO"
+  # OIDC_PROVIDERS_0_CLIENT_ID: "gofer"
+  # OIDC_PROVIDERS_0_ISSUER_URI: "https://auth.example.com/realms/main"
+
+# Existing Kubernetes Secrets imported as environment variables, in the order listed.
+# They can be used alone or together with the chart-managed secrets below.
+existingSecrets: []
+
+# Sensitive values stored in a chart-managed Kubernetes Secret.
+# On duplicate keys, these values take precedence over existingSecrets.
+secrets: {}
+  # ADMIN_PASSWORD: "change-me-on-first-login"
+  # S3_ACCESS_KEY: "your-access-key"
+  # S3_SECRET_KEY: "your-secret-key"
+  # Signs the download links. Generated into the data directory when unset, which is fine with persistence.
+  # GOFER_SIGNING_KEY: "a-long-random-string"
+  # SPRING_AI_OPENAI_API_KEY: "sk-..."
+  # OIDC_CLIENT_SECRET: "your-client-secret"
+
+# Further environment entries in the pod's native format (valueFrom, fieldRef, ...).
+extraEnv: []
+
+# A slow-starting instance fails liveness before it ever finishes booting and restarts in a loop.
+# startupProbe gives it a generous, dedicated budget; kubelet holds off liveness and readiness until it
+# succeeds, so their own budgets can stay tight.
+startupProbe:
+  enabled: true
+  httpGet:
+    path: /actuator/health/readiness
+    port: 8080
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 30
+
+# Liveness and readiness use different health groups, not the combined /actuator/health: a transient
+# dependency hiccup should pull the pod out of service via readiness, not restart it via liveness.
+livenessProbe:
+  enabled: true
+  httpGet:
+    path: /actuator/health/liveness
+    port: 8080
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  enabled: true
+  httpGet:
+    path: /actuator/health/readiness
+    port: 8080
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 3

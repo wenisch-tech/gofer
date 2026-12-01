@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+  <head th:replace="~{fragments/shell :: head('Catalog')}"></head>
+  <body data-live>
+    <nav th:replace="~{fragments/shell :: topbar('catalog')}"></nav>
+    <main class="page" x-data="catalog">
+      <div class="page-header">
+        <div>
+          <p class="eyebrow">Binary catalog</p>
+          <h1 class="page-title">What agents can download</h1>
+          <p class="page-copy">
+            Only approved binaries are offered to agents. Files that appear in the bucket by other means are listed as
+            <em>discovered</em> until you approve them.
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button class="btn-secondary" type="button" @click="scan()" :disabled="scanning">
+            <i data-icon="arrow-path" :class="scanning && 'animate-spin'"></i>
+            Rescan bucket
+          </button>
+          <button class="btn-primary" type="button" @click="openUpload()">
+            <i data-icon="arrow-up-tray"></i>
+            Upload a binary
+          </button>
+        </div>
+      </div>
+
+      <div class="mb-4 grid gap-3 sm:grid-cols-[minmax(0,24rem)_1fr] sm:items-center">
+        <label class="relative block">
+          <span class="sr-only">Filter</span>
+          <input class="input pl-9" type="search" x-model="filter" placeholder="Filter by name, alias or file" />
+          <i data-icon="magnifying-glass" class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500"></i>
+        </label>
+        <p class="field-help sm:text-right" x-show="items.some(i => i.status === 'DISCOVERED')">
+          <span class="badge-warn" x-text="items.filter(i => i.status === 'DISCOVERED').length"></span>
+          waiting for your approval
+        </p>
+      </div>
+
+      <div class="alert alert-error mb-4" x-show="error" x-cloak><i data-icon="shield-exclamation"></i><span x-text="error"></span></div>
+
+      <div class="empty-state" x-show="!loading && !items.length && !error">
+        <i data-icon="cube" class="mx-auto size-10 text-brand-600"></i>
+        <h2 class="empty-title mt-3">The catalog is empty</h2>
+        <p class="page-copy">Upload a binary, or put files into the bucket and rescan.</p>
+      </div>
+
+      <div class="grid gap-4">
+        <template x-for="group in groups" :key="group.name">
+          <article class="panel">
+            <div class="panel-header">
+              <span class="section-title" x-text="group.name"></span>
+              <span class="field-help" x-text="group.items.length + (group.items.length === 1 ? ' file' : ' files')"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Version</th><th>Platform</th><th>Status</th><th>Description</th><th>Size</th><th>Downloads</th><th class="text-right">Actions</th></tr>
+                </thead>
+                <tbody>
+                  <template x-for="a in group.items" :key="a.id">
+                    <tr>
+                      <td class="font-medium" x-text="a.version || '–'"></td>
+                      <td x-text="platformLabel(a.os, a.arch)"></td>
+                      <td>
+                        <span :class="statusBadge(a.status)" x-text="a.status.toLowerCase()"></span>
+                        <span class="badge-bad ml-1" x-show="a.missing" title="The file is gone from the bucket">missing</span>
+                      </td>
+                      <td class="max-w-[30rem]">
+                        <p x-text="a.summary || a.fileName"></p>
+                        <p class="field-help" x-show="a.aliases.length" x-text="'also: ' + a.aliases.join(', ')"></p>
+                        <p class="field-help technical-value" x-text="a.fileName"></p>
+                        <p class="mt-1 flex flex-wrap gap-1">
+                          <span class="meta-pill" x-show="a.kind !== 'UNKNOWN'" x-text="a.kind.toLowerCase().replace('_', '.')"></span>
+                          <span class="meta-pill" :title="a.analysisError || ''" x-show="a.analysisStatus && a.analysisStatus !== 'NONE'">
+                            <span :class="statusBadge(a.analysisStatus)" x-text="'analysis ' + a.analysisStatus.toLowerCase()"></span>
+                          </span>
+                          <span class="meta-pill" x-show="a.locked" title="Edited by hand; the AI will not overwrite it">edited</span>
+                        </p>
+                      </td>
+                      <td x-text="fmtBytes(a.sizeBytes)"></td>
+                      <td x-text="a.downloads"></td>
+                      <td>
+                        <div class="flex justify-end gap-1">
+                          <button class="btn-primary btn-sm" type="button" x-show="a.status !== 'APPROVED'" @click="approve(a)">
+                            <i data-icon="check"></i>Approve
+                          </button>
+                          <button class="btn-secondary btn-sm" type="button" x-show="a.status === 'APPROVED'" @click="revoke(a)" title="Stop offering it to agents">
+                            <i data-icon="no-symbol"></i>Withdraw
+                          </button>
+                          <button class="btn-icon" type="button" @click="edit(a)" title="Edit description"><i data-icon="pencil-square"></i></button>
+                          <button class="btn-icon" type="button" @click="reanalyze(a)" title="Describe again"><i data-icon="sparkles"></i></button>
+                          <button class="btn-icon" type="button" @click="confirmDelete = a" title="Delete"><i data-icon="trash"></i></button>
+                        </div>
+                      </td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </template>
+      </div>
+
+      <div th:replace="~{fragments/shell :: uploadModal}"></div>
+
+      <template x-if="editing">
+      <div class="modal-backdrop" role="dialog" aria-modal="true" @keydown.escape.window="editing = null" @mousedown.self="editing = null" x-init="$nextTick(() => window.refreshIcons())">
+        <div class="modal-card modal-card-wide">
+          <form @submit.prevent="saveEdit()" class="flex min-h-0 flex-1 flex-col">
+            <div class="modal-header">
+              <div>
+                <p class="eyebrow">Edit</p>
+                <h2 class="modal-title" x-text="editing.toolName + ' ' + editing.version"></h2>
+              </div>
+              <button type="button" class="btn-icon" @click="editing = null" aria-label="Close"><i data-icon="x-mark"></i></button>
+            </div>
+            <div class="modal-body grid gap-4">
+              <div class="alert alert-error" x-show="editing.error"><i data-icon="shield-exclamation"></i><span x-text="editing.error"></span></div>
+              <div class="grid gap-4 sm:grid-cols-2">
+                <label><span class="field-label">Tool name</span><input class="input" x-model="editing.toolName" required /></label>
+                <label><span class="field-label">Display name</span><input class="input" x-model="editing.displayName" /></label>
+                <label><span class="field-label">Version</span><input class="input" x-model="editing.version" /></label>
+                <div class="grid grid-cols-2 gap-4">
+                  <label><span class="field-label">OS</span><input class="input" x-model="editing.os" /></label>
+                  <label><span class="field-label">Arch</span><input class="input" x-model="editing.arch" /></label>
+                </div>
+              </div>
+              <label>
+                <span class="field-label">Other names agents may use</span>
+                <input class="input" x-model="editing.aliases" placeholder="mvn, apache-maven" />
+                <span class="field-help">Comma separated. A request for any of these finds this binary.</span>
+              </label>
+              <label>
+                <span class="field-label">Summary</span>
+                <textarea class="input" rows="2" x-model="editing.summary"></textarea>
+                <span class="field-help">Agents read this to decide whether the tool helps them.</span>
+              </label>
+              <label>
+                <span class="field-label">What it can do</span>
+                <textarea class="input" rows="3" x-model="editing.capabilities" placeholder="One per line"></textarea>
+              </label>
+              <label>
+                <span class="field-label">Usage</span>
+                <textarea class="input font-mono text-xs" rows="4" x-model="editing.usage"></textarea>
+                <span class="field-help">Commands that unpack it and put it on PATH.</span>
+              </label>
+              <label>
+                <span class="field-label">Requires</span>
+                <input class="input" x-model="editing.requires" placeholder="java>=17" />
+              </label>
+            </div>
+            <div class="modal-footer">
+              <span class="field-help">Saving locks the description against AI changes.</span>
+              <span class="ml-auto flex gap-2">
+                <button type="button" class="btn-secondary" @click="editing = null">Cancel</button>
+                <button type="submit" class="btn-primary" :disabled="editing.busy">Save</button>
+              </span>
+            </div>
+          </form>
+        </div>
+      </div>
+      </template>
+
+      <div x-show="confirmDelete" x-cloak class="modal-backdrop" role="dialog" aria-modal="true" @keydown.escape.window="confirmDelete = null" @mousedown.self="confirmDelete = null">
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2 class="modal-title">Delete this file?</h2>
+          </div>
+          <div class="modal-body">
+            <p>
+              <span class="technical-value" x-text="confirmDelete && confirmDelete.fileName"></span>
+              is removed from the bucket and the catalog. Agents can no longer download it.
+            </p>
+          </div>
+          <div class="modal-footer">
+            <span class="ml-auto flex gap-2">
+              <button class="btn-secondary" type="button" @click="confirmDelete = null">Keep it</button>
+              <button class="btn-danger" type="button" @click="remove()"><i data-icon="trash"></i>Delete</button>
+            </span>
+          </div>
+        </div>
+      </div>
+    </main>
+    <div th:replace="~{fragments/shell :: footer}"></div>
+    <div th:replace="~{fragments/shell :: scripts}"></div>
+  </body>
+</html>

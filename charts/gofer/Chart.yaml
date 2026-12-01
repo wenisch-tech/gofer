@@ -1,0 +1,39 @@
+apiVersion: v2
+name: gofer
+description: A self-extending binary catalog for air-gapped agents, served over MCP and A2A
+type: application
+kubeVersion: ">=1.20.0-0"
+icon: https://raw.githubusercontent.com/wenisch-tech/gofer/main/src/main/resources/static/img/logo.svg
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - mcp
+  - a2a
+  - ai-agents
+  - air-gapped
+  - binaries
+  - package-manager
+  - s3
+home: https://github.com/wenisch-tech/gofer
+sources:
+  - https://github.com/wenisch-tech/gofer
+maintainers:
+  - name: Jean-Fabian Wenisch
+    url: https://github.com/JFWenisch
+annotations:
+  # Makes the GHCR OCI package display wenisch-tech/gofer as its source repository.
+  org.opencontainers.image.source: https://github.com/wenisch-tech/gofer
+  artifacthub.io/category: integration-delivery
+  artifacthub.io/license: AGPL-3.0
+  artifacthub.io/maintainers: |
+    - name: Jean-Fabian Wenisch
+      email: jean-fabian@wenisch.tech
+  artifacthub.io/prerelease: "false"
+  artifacthub.io/images: |
+    - name: gofer
+      image: ghcr.io/wenisch-tech/gofer:latest
+  artifacthub.io/links: |
+    - name: GitHub Repository
+      url: https://github.com/wenisch-tech/gofer
+    - name: Container Registry
+      url: https://github.com/wenisch-tech/gofer/pkgs/container/gofer

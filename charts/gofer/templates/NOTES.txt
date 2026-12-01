@@ -1,0 +1,31 @@
+Gofer {{ .Chart.AppVersion }} is installed.
+
+{{- if .Values.ingress.enabled }}
+Open it at:
+{{- range $host := .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}
+{{- end }}
+{{- else }}
+Reach it from your machine with:
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "gofer.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+then open http://localhost:{{ .Values.service.port }}
+{{- end }}
+
+{{- if ne (toString .Values.env.DISABLE_AUTHENTICATION) "true" }}
+Sign in as {{ .Values.env.ADMIN_EMAIL }}.
+{{- if not (hasKey .Values.secrets "ADMIN_PASSWORD") }}
+  The password is "admin" because no ADMIN_PASSWORD was set. Change it now.
+{{- end }}
+{{- end }}
+
+{{- if not .Values.env.S3_ENDPOINT_URL }}
+Note: S3_ENDPOINT_URL is empty, so Gofer talks to AWS S3. For MinIO, Ceph or RustFS set it, together with the
+S3_ACCESS_KEY and S3_SECRET_KEY secrets.
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+WARNING: persistence is off. Requests, agents, tokens and statistics are lost whenever the pod restarts.
+{{- end }}
+
+Next steps:
+  1. Open "Agents" and create a token for each agent.
+  2. Open "Connect" for the MCP and A2A settings to give the agents.

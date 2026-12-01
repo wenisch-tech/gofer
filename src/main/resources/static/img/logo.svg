@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Gofer">
+  <!-- A parcel being handed down into a tray: fetch, then deliver. -->
+  <rect width="64" height="64" rx="12" fill="#e2561a"/>
+  <path d="M14 38v10h36V38" fill="none" stroke="#16130f" stroke-width="6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M32 11v25" fill="none" stroke="#16130f" stroke-width="6" stroke-linecap="square"/>
+  <path d="M21 26l11 11 11-11" fill="none" stroke="#16130f" stroke-width="6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="26" y="8" width="12" height="6" fill="#16130f"/>
+</svg>

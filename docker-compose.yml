@@ -1,0 +1,41 @@
+# Gofer with the same hardening the Helm chart applies: unprivileged, read-only root file system, no capabilities.
+# Needs an S3-compatible bucket (MinIO, Ceph, RustFS, AWS ...). Put the settings into a .env file next to this one:
+#
+#   S3_ENDPOINT_URL=http://minio.internal:9000
+#   S3_ACCESS_KEY=...
+#   S3_SECRET_KEY=...
+#   ADMIN_PASSWORD=choose-one
+#
+services:
+  gofer:
+    image: ${GOFER_IMAGE:-ghcr.io/wenisch-tech/gofer:latest}
+    ports:
+      - "${GOFER_PORT:-8080}:8080"
+    environment:
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:?set S3_ENDPOINT_URL in .env}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+      S3_BUCKET: ${S3_BUCKET:-gofer}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+      # The address agents use to reach Gofer; download links are built from it.
+      GOFER_PUBLIC_URL: ${GOFER_PUBLIC_URL:-}
+      # Optional AI descriptions through any OpenAI-compatible endpoint.
+      GOFER_AI_ENABLED: ${GOFER_AI_ENABLED:-false}
+      SPRING_AI_OPENAI_BASE_URL: ${SPRING_AI_OPENAI_BASE_URL:-}
+      SPRING_AI_OPENAI_API_KEY: ${SPRING_AI_OPENAI_API_KEY:-}
+      SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL: ${SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL:-}
+    volumes:
+      # Requests, agents, statistics and the download signing key.
+      - gofer-data:/app/data
+    # Uploads are staged in /tmp before they go to S3, so give it room for your largest binary.
+    tmpfs:
+      - /tmp:size=8g,uid=65532,gid=65532
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  gofer-data:

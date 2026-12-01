@@ -1,0 +1,188 @@
+<head th:fragment="head(title)">
+  <meta charset="UTF-8" />
+  <script>
+    (function () {
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem('gofer-theme') || 'light';
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="gofer-base-path" th:content="${basePath}" />
+  <title th:text="${title} + ' · Gofer'">Gofer</title>
+  <link rel="icon" type="image/svg+xml" th:href="@{/img/logo.svg}" />
+  <link rel="stylesheet" th:href="@{/css/gofer.css}" />
+</head>
+
+<nav
+  th:fragment="topbar(active)"
+  class="app-topbar"
+  x-data="shell"
+  xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
+>
+  <div class="side-head">
+    <a class="brand" th:href="@{/}" aria-label="Gofer home">
+      <img th:src="@{/img/logo.svg}" alt="" />
+      <span class="brand-word">gofer<i>.</i></span>
+    </a>
+    <button class="btn-icon side-burger" type="button" @click="mobileOpen = !mobileOpen" aria-label="Toggle navigation">
+      <i data-icon="bars-3"></i>
+    </button>
+  </div>
+  <div class="side-body" :class="mobileOpen && 'open'">
+    <div class="side-links">
+      <p class="side-label">Desk</p>
+      <a th:classappend="${active == 'inbox'} ? ' active'" class="nav-link" th:href="@{/}">
+        <i data-icon="inbox-stack"></i>
+        Requests
+        <span data-pending th:attr="data-pending=${pendingCount}" x-show="pending > 0" x-text="pending" class="nav-count" th:style="${pendingCount == 0} ? 'display:none'" th:text="${pendingCount}">0</span>
+      </a>
+      <a th:classappend="${active == 'catalog'} ? ' active'" class="nav-link" th:href="@{/catalog}"><i data-icon="cube"></i>Catalog</a>
+      <a th:classappend="${active == 'agents'} ? ' active'" class="nav-link" th:href="@{/agents}"><i data-icon="users"></i>Agents</a>
+      <p class="side-label mt-3">Insight</p>
+      <a th:classappend="${active == 'stats'} ? ' active'" class="nav-link" th:href="@{/stats}"><i data-icon="chart-bar"></i>Statistics</a>
+      <a th:classappend="${active == 'connect'} ? ' active'" class="nav-link" th:href="@{/connect}"><i data-icon="link"></i>Connect</a>
+    </div>
+    <div class="side-foot">
+      <span class="meta-pill w-fit" :title="live ? 'Updates arrive live' : 'Live updates are offline; reload to refresh'">
+        <span class="live-dot" :class="live ? '' : 'is-off'"></span>
+        <span x-text="live ? 'Live' : 'Offline'">Offline</span>
+      </span>
+      <span th:if="${!authenticationDisabled}" sec:authorize="isAuthenticated()" class="side-user" sec:authentication="name">user</span>
+      <div class="side-actions">
+        <form th:if="${!authenticationDisabled}" th:action="@{/logout}" method="post" class="contents">
+          <button class="btn-secondary btn-sm" type="submit">
+            <i data-icon="arrow-right-start-on-rectangle"></i>
+            Logout
+          </button>
+        </form>
+        <button class="btn-icon !size-8" type="button" @click="toggleTheme()" :aria-label="theme === 'dark' ? 'Use light theme' : 'Use dark theme'">
+          <span x-show="theme === 'dark'" class="inline-flex"><i data-icon="sun"></i></span>
+          <span x-show="theme !== 'dark'" class="inline-flex"><i data-icon="moon"></i></span>
+        </button>
+      </div>
+    </div>
+  </div>
+</nav>
+
+<footer th:fragment="footer" class="app-footer px-4 pb-6 pt-8 text-xs text-slate-500 sm:px-6 xl:px-8">
+  <p>
+    <a th:href="${repositoryUrl}" target="_blank" rel="noopener noreferrer">Gofer</a>
+    <a th:href="${releasePageUrl}" target="_blank" rel="noopener noreferrer" th:text="'v' + ${appVersion}">v0.0.0</a>
+    hands out approved binaries to agents without internet access. Licensed under the
+    <a th:href="${licensePageUrl}" target="_blank" rel="noopener noreferrer">GNU AGPL v3</a>.
+  </p>
+</footer>
+
+<th:block th:fragment="scripts">
+  <div class="toast-stack" x-data>
+    <template x-for="t in $store.toasts.items" :key="t.id">
+      <div class="toast" :class="t.kind" role="status">
+        <span x-text="t.message"></span>
+        <button class="text-slate-500" type="button" @click="$store.toasts.items = $store.toasts.items.filter(x => x.id !== t.id)" aria-label="Dismiss">✕</button>
+      </div>
+    </template>
+  </div>
+  <script th:src="@{/js/gofer.js}"></script>
+</th:block>
+
+<!-- Shared upload dialog. Needs the host component's upload state, closeUpload(), pickFile() and submitUpload(). -->
+<div th:fragment="uploadModal">
+<template x-if="upload">
+<div class="modal-backdrop" role="dialog" aria-modal="true" @keydown.escape.window="closeUpload()" @mousedown.self="!upload.busy && closeUpload()" x-init="$nextTick(() => window.refreshIcons())">
+  <div class="modal-card modal-card-wide">
+    <form @submit.prevent="submitUpload()" class="flex min-h-0 flex-1 flex-col">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">Binary</p>
+          <h2 class="modal-title" x-text="upload && upload.requests.length ? 'Upload and answer ' + upload.requests.length + ' request(s)' : 'Upload a binary'">Upload a binary</h2>
+        </div>
+        <button type="button" class="btn-icon" @click="closeUpload()" aria-label="Close"><i data-icon="x-mark"></i></button>
+      </div>
+      <div class="modal-body grid gap-4">
+        <template x-if="upload.error">
+          <div class="alert alert-error"><i data-icon="shield-exclamation"></i><span x-text="upload.error"></span></div>
+        </template>
+
+        <template x-if="upload.requests.length">
+          <div class="alert alert-warn items-start">
+            <i data-icon="information-circle"></i>
+            <span>
+              Uploading this answers the waiting requests:
+              <template x-for="r in upload.requests" :key="r.id"><span class="meta-pill ml-1" x-text="r.agent"></span></template>
+            </span>
+          </div>
+        </template>
+
+        <label
+          class="grid cursor-pointer place-items-center gap-1 rounded-xl border-2 border-dashed border-slate-700/30 p-8 text-center transition"
+          :class="upload && upload.dragging ? 'border-brand-500 bg-brand-500/5' : ''"
+          @dragover.prevent="upload.dragging = true"
+          @dragleave.prevent="upload.dragging = false"
+          @drop.prevent="pickFile($event)"
+        >
+          <i data-icon="cloud-arrow-up" class="size-8 text-brand-600"></i>
+          <span class="font-medium" x-text="upload && upload.fileName ? upload.fileName : 'Drop the file here or click to choose'">Drop the file here</span>
+          <span class="field-help" x-show="upload && upload.file" x-text="upload && upload.file ? fmtBytes(upload.file.size) : ''"></span>
+          <input type="file" class="sr-only" @change="pickFile($event)" />
+        </label>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <label>
+            <span class="field-label">Tool name</span>
+            <input class="input" x-model="upload.toolName" placeholder="maven (taken from the file name if empty)" />
+            <span class="field-help">What agents ask for. Lower case, e.g. <code>git</code>, <code>python</code>.</span>
+          </label>
+          <label>
+            <span class="field-label">Version</span>
+            <input class="input" x-model="upload.version" placeholder="3.9.6" />
+          </label>
+          <label>
+            <span class="field-label">Operating system</span>
+            <select class="input" x-model="upload.os">
+              <option value="">Detect</option>
+              <option value="linux">linux</option>
+              <option value="darwin">darwin (macOS)</option>
+              <option value="windows">windows</option>
+              <option value="any">any (scripts, jars)</option>
+            </select>
+          </label>
+          <label>
+            <span class="field-label">Architecture</span>
+            <select class="input" x-model="upload.arch">
+              <option value="">Detect</option>
+              <option value="amd64">amd64</option>
+              <option value="arm64">arm64</option>
+              <option value="any">any</option>
+            </select>
+          </label>
+        </div>
+        <label>
+          <span class="field-label">Display name (optional)</span>
+          <input class="input" x-model="upload.displayName" placeholder="Apache Maven" />
+        </label>
+        <label class="flex items-start gap-2">
+          <input type="checkbox" class="form-check-input mt-1" x-model="upload.approve" />
+          <span>
+            <span class="font-medium">Approve right away</span>
+            <span class="field-help block">Agents see it immediately and the MCP tool list updates live. Untick to review the description first.</span>
+          </span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <span class="field-help" x-show="upload && upload.busy">Uploading, this can take a while for large files…</span>
+        <span class="ml-auto flex gap-2">
+          <button type="button" class="btn-secondary" @click="closeUpload()" :disabled="upload && upload.busy">Cancel</button>
+          <button type="submit" class="btn-primary" :disabled="!upload || upload.busy || !upload.file">
+            <i data-icon="arrow-up-tray"></i>
+            <span x-text="upload && upload.busy ? 'Uploading…' : 'Upload'">Upload</span>
+          </button>
+        </span>
+      </div>
+    </form>
+  </div>
+</div>
+</template>
+</div>

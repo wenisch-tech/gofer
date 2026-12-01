@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+  <head th:replace="~{fragments/shell :: head('Agents')}"></head>
+  <body data-live>
+    <nav th:replace="~{fragments/shell :: topbar('agents')}"></nav>
+    <main class="page" x-data="agents">
+      <div class="page-header">
+        <div>
+          <p class="eyebrow">Access</p>
+          <h1 class="page-title">Agents</h1>
+          <p class="page-copy">
+            Every agent gets its own token. It identifies who asks for what, and lets you switch one agent off without
+            touching the others.
+          </p>
+        </div>
+      </div>
+
+      <section class="panel mb-6">
+        <div class="panel-header"><span class="section-title">Add an agent</span></div>
+        <form class="panel-body grid gap-4 sm:grid-cols-[1fr_2fr_auto] sm:items-end" @submit.prevent="create()">
+          <label>
+            <span class="field-label">Name</span>
+            <input class="input" x-model="form.name" required maxlength="100" placeholder="ci-runner-1" />
+          </label>
+          <label>
+            <span class="field-label">Description (optional)</span>
+            <input class="input" x-model="form.description" maxlength="1000" placeholder="Builds and tests the backend" />
+          </label>
+          <button class="btn-primary" type="submit" :disabled="form.busy || !form.name.trim()">
+            <i data-icon="plus"></i>
+            Create token
+          </button>
+        </form>
+        <div class="alert alert-error mx-4 mb-4" x-show="form.error" x-cloak><i data-icon="shield-exclamation"></i><span x-text="form.error"></span></div>
+      </section>
+
+      <div class="alert alert-error mb-4" x-show="error" x-cloak><i data-icon="shield-exclamation"></i><span x-text="error"></span></div>
+
+      <section class="panel">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Agent</th><th>Token</th><th>Last seen</th><th>Waiting</th><th>Downloads</th><th>State</th><th class="text-right">Actions</th></tr>
+            </thead>
+            <tbody>
+              <template x-for="a in items" :key="a.id">
+                <tr>
+                  <td>
+                    <p class="font-medium" x-text="a.name"></p>
+                    <p class="field-help" x-text="a.description"></p>
+                  </td>
+                  <td class="technical-value" x-text="a.tokenPrefix + '…'"></td>
+                  <td x-text="fmtAgo(a.lastSeenAt)"></td>
+                  <td x-text="a.openRequests"></td>
+                  <td x-text="a.downloads"></td>
+                  <td><span :class="a.enabled ? 'badge-good' : 'badge-bad'" x-text="a.enabled ? 'active' : 'disabled'"></span></td>
+                  <td>
+                    <div class="flex justify-end gap-1">
+                      <button class="btn-secondary btn-sm" type="button" @click="toggle(a)" x-text="a.enabled ? 'Disable' : 'Enable'"></button>
+                      <button class="btn-icon" type="button" @click="rotate(a)" title="Issue a new token (the old one stops working)"><i data-icon="key"></i></button>
+                      <button class="btn-icon" type="button" @click="confirmDelete = a" title="Delete"><i data-icon="trash"></i></button>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+              <tr x-show="!loading && !items.length">
+                <td colspan="7" class="text-center text-slate-500">No agents yet. Create one above and give it the token.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div x-show="issued" x-cloak class="modal-backdrop" role="dialog" aria-modal="true">
+        <div class="modal-card modal-card-wide">
+          <div class="modal-header">
+            <div>
+              <p class="eyebrow">Token</p>
+              <h2 class="modal-title" x-text="issued ? 'Token for ' + issued.agent.name : ''"></h2>
+            </div>
+          </div>
+          <div class="modal-body grid gap-4" x-show="issued">
+            <div class="alert alert-warn items-start">
+              <i data-icon="exclamation-triangle"></i>
+              <span>Copy the token now. Gofer stores only a hash of it and cannot show it again.</span>
+            </div>
+            <div>
+              <span class="field-label">Token</span>
+              <div class="flex gap-2">
+                <input class="input font-mono text-xs" readonly :value="issued && issued.token" @focus="$event.target.select()" />
+                <button class="btn-secondary" type="button" @click="copy(issued.token)"><i data-icon="clipboard-document"></i>Copy</button>
+              </div>
+            </div>
+            <div>
+              <span class="field-label">Connect Claude Code</span>
+              <div class="flex items-start gap-2">
+                <pre class="code-block min-w-0 flex-1" x-text="claudeCommand"></pre>
+                <button class="btn-secondary" type="button" @click="copy(claudeCommand)"><i data-icon="clipboard-document"></i>Copy</button>
+              </div>
+              <p class="field-help">Other clients: see <a th:href="@{/connect}">Connect</a>.</p>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <span class="ml-auto"><button class="btn-primary" type="button" @click="issued = null">I have copied it</button></span>
+          </div>
+        </div>
+      </div>
+
+      <div x-show="confirmDelete" x-cloak class="modal-backdrop" role="dialog" aria-modal="true" @keydown.escape.window="confirmDelete = null" @mousedown.self="confirmDelete = null">
+        <div class="modal-card">
+          <div class="modal-header"><h2 class="modal-title">Remove this agent?</h2></div>
+          <div class="modal-body">
+            <p>
+              <strong x-text="confirmDelete && confirmDelete.name"></strong> can no longer connect. Its requests and
+              download history stay in the statistics.
+            </p>
+          </div>
+          <div class="modal-footer">
+            <span class="ml-auto flex gap-2">
+              <button class="btn-secondary" type="button" @click="confirmDelete = null">Keep it</button>
+              <button class="btn-danger" type="button" @click="remove()"><i data-icon="trash"></i>Remove</button>
+            </span>
+          </div>
+        </div>
+      </div>
+    </main>
+    <div th:replace="~{fragments/shell :: footer}"></div>
+    <div th:replace="~{fragments/shell :: scripts}"></div>
+  </body>
+</html>

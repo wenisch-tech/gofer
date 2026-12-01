@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+  <head th:replace="~{fragments/shell :: head('Connect')}"></head>
+  <body data-live>
+    <nav th:replace="~{fragments/shell :: topbar('connect')}"></nav>
+    <main class="page" x-data="connect">
+      <div class="page-header">
+        <div>
+          <p class="eyebrow">Setup</p>
+          <h1 class="page-title">Connect an agent</h1>
+          <p class="page-copy">
+            Create a token under <a th:href="@{/agents}">Agents</a>, then point the agent at one of the endpoints below.
+          </p>
+        </div>
+      </div>
+
+      <template x-if="status">
+      <section class="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div class="kpi">
+          <p class="kpi-label">Storage</p>
+          <p class="kpi-value text-lg"><span :class="status.s3Reachable ? 'badge-good' : 'badge-bad'" x-text="status.s3Reachable ? 'connected' : 'unreachable'"></span></p>
+          <p class="field-help technical-value" x-text="status.bucket + (status.prefix ? '/' + status.prefix : '')"></p>
+        </div>
+        <div class="kpi">
+          <p class="kpi-label">AI descriptions</p>
+          <p class="kpi-value text-lg"><span :class="status.aiAvailable ? 'badge-good' : 'badge'" x-text="status.aiAvailable ? 'on' : 'off'"></span></p>
+          <p class="field-help" x-text="status.aiAvailable ? 'New binaries are described automatically.' : 'Descriptions come from file inspection. Set GOFER_AI_ENABLED to use a model.'"></p>
+        </div>
+        <div class="kpi">
+          <p class="kpi-label">Outbound TLS</p>
+          <p class="kpi-value text-lg"><span :class="status.insecureTls ? 'badge-warn' : 'badge-good'" x-text="status.insecureTls ? 'not verified' : 'verified'"></span></p>
+          <p class="field-help">For S3, the AI endpoint and OIDC. Set GOFER_INSECURE_SKIP_TLS_VERIFY=false to verify.</p>
+        </div>
+        <div class="kpi">
+          <p class="kpi-label">Tools offered over MCP</p>
+          <p class="kpi-value" x-text="status.tools.length"></p>
+          <p class="field-help technical-value" x-text="status.tools.join(', ')"></p>
+        </div>
+      </section>
+      </template>
+
+      <div class="grid gap-6 xl:grid-cols-2">
+        <section class="panel">
+          <div class="panel-header"><span class="section-title">MCP</span><span class="field-help">Streamable HTTP</span></div>
+          <div class="panel-body grid gap-4">
+            <div>
+              <span class="field-label">Claude Code</span>
+              <div class="flex items-start gap-2">
+                <pre class="code-block min-w-0 flex-1" th:text="'claude mcp add --transport http gofer ' + ${baseUrl} + '/mcp \\\n  --header &quot;Authorization: Bearer &lt;AGENT_TOKEN&gt;&quot;'">claude mcp add</pre>
+                <button class="btn-secondary" type="button" @click="copy($el.previousElementSibling.innerText)"><i data-icon="clipboard-document"></i></button>
+              </div>
+            </div>
+            <div>
+              <span class="field-label">.mcp.json (Claude Code, Cursor and others)</span>
+              <div class="flex items-start gap-2">
+<pre class="code-block min-w-0 flex-1" th:inline="text">{
+  "mcpServers": {
+    "gofer": {
+      "type": "http",
+      "url": "[[${baseUrl}]]/mcp",
+      "headers": { "Authorization": "Bearer &lt;AGENT_TOKEN&gt;" }
+    }
+  }
+}</pre>
+                <button class="btn-secondary" type="button" @click="copy($el.previousElementSibling.innerText)"><i data-icon="clipboard-document"></i></button>
+              </div>
+            </div>
+            <p class="field-help">
+              The agent sees four fixed tools (<code>search_binaries</code>, <code>request_binary</code>,
+              <code>check_request</code>, <code>get_binary</code>) plus one <code>get_&lt;name&gt;</code> tool per approved binary.
+              The list updates live when you approve something.
+            </p>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header"><span class="section-title">A2A</span><span class="field-help">Agent-to-agent, protocol 0.3</span></div>
+          <div class="panel-body grid gap-4">
+            <div>
+              <span class="field-label">Agent card</span>
+              <div class="flex items-start gap-2">
+                <pre class="code-block min-w-0 flex-1" th:text="${baseUrl} + '/.well-known/agent-card.json'">card</pre>
+                <button class="btn-secondary" type="button" @click="copy($el.previousElementSibling.innerText)"><i data-icon="clipboard-document"></i></button>
+              </div>
+            </div>
+            <div>
+              <span class="field-label">Ask for a binary with curl</span>
+              <div class="flex items-start gap-2">
+<pre class="code-block min-w-0 flex-1" th:inline="text">curl -s [[${baseUrl}]]/a2a \
+  -H 'Authorization: Bearer &lt;AGENT_TOKEN&gt;' \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{
+        "role":"user","messageId":"1",
+        "parts":[{"kind":"data","data":{"name":"maven","version":"3.9","reason":"run the tests"}}]}}}'</pre>
+                <button class="btn-secondary" type="button" @click="copy($el.previousElementSibling.innerText)"><i data-icon="clipboard-document"></i></button>
+              </div>
+            </div>
+            <p class="field-help">
+              The task stays <code>submitted</code> until you answer in the inbox, then <code>completed</code> with the
+              download instructions. Poll it with <code>tasks/get</code>.
+            </p>
+          </div>
+        </section>
+
+        <section class="panel xl:col-span-2">
+          <div class="panel-header"><span class="section-title">What the agent receives</span></div>
+          <div class="panel-body grid gap-3">
+            <p class="text-sm">A download instruction is a plain shell command with a time-limited signed link and a checksum check:</p>
+            <pre class="code-block" th:inline="text">curl -fSL -o apache-maven-3.9.6-bin.tar.gz '[[${baseUrl}]]/dl/12/apache-maven-3.9.6-bin.tar.gz?exp=…&amp;sig=…' &amp;&amp; echo '&lt;sha256&gt;  apache-maven-3.9.6-bin.tar.gz' | sha256sum -c -</pre>
+            <p class="field-help">The agent only needs to reach this page; it never talks to the bucket. Links expire after one hour by default.</p>
+          </div>
+        </section>
+      </div>
+    </main>
+    <div th:replace="~{fragments/shell :: footer}"></div>
+    <div th:replace="~{fragments/shell :: scripts}"></div>
+  </body>
+</html>

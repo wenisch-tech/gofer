@@ -1,0 +1,129 @@
+spring:
+  application:
+    name: gofer
+  lifecycle:
+    # Agents hold MCP event streams open for as long as they run, and the graceful phase waits for
+    # open requests. Without a cap every restart would sit out the default 30 seconds.
+    timeout-per-shutdown-phase: ${GOFER_SHUTDOWN_TIMEOUT:10s}
+  servlet:
+    multipart:
+      max-file-size: ${GOFER_MAX_UPLOAD_SIZE:4GB}
+      max-request-size: ${GOFER_MAX_UPLOAD_SIZE:4GB}
+      file-size-threshold: 1MB
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:h2:file:${app.data-dir}/gofer}
+    driver-class-name: ${SPRING_DATASOURCE_DRIVER_CLASS_NAME:org.h2.Driver}
+    username: ${SPRING_DATASOURCE_USERNAME:sa}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  flyway:
+    enabled: ${SPRING_FLYWAY_ENABLED:true}
+    baseline-on-migrate: true
+    baseline-version: 0
+  ai:
+    # Only the chat model is used (to describe binaries), and only with GOFER_AI_ENABLED=true; see
+    # GoferEnvironmentPostProcessor. The other model types would each demand an API key at startup.
+    model:
+      chat: none
+      embedding: none
+      image: none
+      moderation: none
+      decision: none
+      audio:
+        speech: none
+        transcription: none
+    mcp:
+      server:
+        name: gofer
+        version: "1.0.0"
+        type: SYNC
+        protocol: STREAMABLE
+        streamable-http:
+          mcp-endpoint: /mcp
+        capabilities:
+          tool: true
+          resource: false
+          prompt: false
+          completion: false
+        tool-change-notification: true
+        instructions: >-
+          Gofer hands out binaries (git, java, maven, python, ...) to agents that run without internet
+          access. Call search_binaries to see what is available, get_binary or the get_<name> tools to
+          fetch download instructions, and request_binary when something is missing - a human then
+          uploads and approves it, and you can poll check_request.
+
+server:
+  port: 8080
+  # Honor X-Forwarded-* headers from a TLS-terminating reverse proxy or ingress, so absolute links
+  # (download URLs, the OIDC redirect URI) use the public origin.
+  forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:framework}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+    prometheus:
+      # Opened up by GoferEnvironmentPostProcessor when GOFER_METRICS_PROMETHEUS_ENABLED is true.
+      access: none
+
+app:
+  data-dir: ${APP_DATA_DIR:./data}
+  admin:
+    email: ${ADMIN_EMAIL:admin@gofer.local}
+    password: ${ADMIN_PASSWORD:admin}
+
+authentication:
+  disabled: ${DISABLE_AUTHENTICATION:false}
+
+gofer:
+  mcp:
+    # Sessions of agents that vanished without saying goodbye are dropped after this long without traffic.
+    session-idle-timeout: ${GOFER_MCP_SESSION_IDLE_TIMEOUT:30m}
+    max-sessions: ${GOFER_MCP_MAX_SESSIONS:1000}
+  metrics:
+    prometheus:
+      enabled: ${GOFER_METRICS_PROMETHEUS_ENABLED:false}
+  # Air-gapped sites usually run private CAs or self-signed certificates, so outbound TLS is not
+  # verified by default. Each component below can override this individually.
+  insecure-skip-tls-verify: ${GOFER_INSECURE_SKIP_TLS_VERIFY:true}
+  extra-ca-certs: ${GOFER_EXTRA_CA_CERTS:}
+  public-url: ${GOFER_PUBLIC_URL:}
+  signing-key: ${GOFER_SIGNING_KEY:}
+  download-url-ttl: ${GOFER_DOWNLOAD_URL_TTL:1h}
+  catalog:
+    scan-interval: ${GOFER_SCAN_INTERVAL:10m}
+    scan-initial-delay: ${GOFER_SCAN_INITIAL_DELAY:30s}
+    auto-approve-discovered: ${GOFER_AUTO_APPROVE_DISCOVERED:false}
+  ai:
+    enabled: ${GOFER_AI_ENABLED:false}
+    insecure-skip-tls-verify: ${AI_INSECURE_SKIP_TLS_VERIFY:${gofer.insecure-skip-tls-verify}}
+
+s3:
+  access-key: ${S3_ACCESS_KEY:}
+  secret-key: ${S3_SECRET_KEY:}
+  endpoint-url: ${S3_ENDPOINT_URL:}
+  region: ${S3_REGION:us-east-1}
+  bucket: ${S3_BUCKET:gofer}
+  prefix: ${S3_PREFIX:binaries}
+  create-bucket: ${S3_CREATE_BUCKET:true}
+  insecure-skip-tls-verify: ${S3_INSECURE_SKIP_TLS_VERIFY:${gofer.insecure-skip-tls-verify}}
+
+oidc:
+  enabled: ${OIDC_ENABLED:false}
+  provider-name: ${OIDC_PROVIDER_NAME:Single Sign-On}
+  client-id: ${OIDC_CLIENT_ID:}
+  client-secret: ${OIDC_CLIENT_SECRET:}
+  issuer-uri: ${OIDC_ISSUER_URI:}
+  required-role: ${OIDC_REQUIRED_ROLE:}
+  additional-scopes: ${OIDC_ADDITIONAL_SCOPES:}
+  create-users: ${OIDC_CREATEUSERS:true}
+  insecure-skip-tls-verify: ${OIDC_INSECURE_SKIP_TLS_VERIFY:${gofer.insecure-skip-tls-verify}}

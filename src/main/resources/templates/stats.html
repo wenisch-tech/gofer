@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+  <head th:replace="~{fragments/shell :: head('Statistics')}"></head>
+  <body data-live>
+    <nav th:replace="~{fragments/shell :: topbar('stats')}"></nav>
+    <main class="page" x-data="stats">
+      <div class="page-header">
+        <div>
+          <p class="eyebrow">Usage</p>
+          <h1 class="page-title">Statistics</h1>
+          <p class="page-copy">What agents download, what they keep asking for, and how long they wait for you.</p>
+        </div>
+        <div class="flex flex-wrap gap-1">
+          <template x-for="r in [['DAY','24 hours'],['WEEK','7 days'],['MONTH','30 days'],['ALL','All time']]" :key="r[0]">
+            <button class="tab" :class="range === r[0] && 'active'" type="button" @click="setRange(r[0])" x-text="r[1]"></button>
+          </template>
+        </div>
+      </div>
+
+      <div class="alert alert-error mb-4" x-show="error" x-cloak><i data-icon="shield-exclamation"></i><span x-text="error"></span></div>
+
+      <template x-if="data">
+      <div class="grid gap-6">
+        <section class="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+          <div class="kpi"><p class="kpi-label">Downloads</p><p class="kpi-value" x-text="data.downloads"></p></div>
+          <div class="kpi"><p class="kpi-label">Data served</p><p class="kpi-value" x-text="fmtBytes(data.bytes)"></p></div>
+          <div class="kpi"><p class="kpi-label">Active agents</p><p class="kpi-value" x-text="data.activeAgents"></p></div>
+          <div class="kpi"><p class="kpi-label">Completed</p><p class="kpi-value" x-text="successRate"></p><p class="field-help" x-text="data.aborted + ' aborted, ' + data.failed + ' failed'"></p></div>
+          <div class="kpi"><p class="kpi-label">Waiting for you</p><p class="kpi-value" x-text="data.funnel.pending"></p></div>
+          <div class="kpi"><p class="kpi-label">Median wait</p><p class="kpi-value" x-text="fmtDuration(data.timeToFulfil.medianSeconds)"></p><p class="field-help" x-text="data.timeToFulfil.samples ? 'p90 ' + fmtDuration(data.timeToFulfil.p90Seconds) : 'no answered requests yet'"></p></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header"><span class="section-title">Downloads per day</span></div>
+          <div class="panel-body"><div class="h-64"><canvas x-ref="chart" aria-label="Downloads per day"></canvas></div></div>
+        </section>
+
+        <div class="grid gap-6 lg:grid-cols-2">
+          <section class="panel">
+            <div class="panel-header"><span class="section-title">Most downloaded tools</span></div>
+            <div class="table-wrap">
+              <table class="data-table" style="min-width: 0">
+                <thead><tr><th>Tool</th><th>Downloads</th><th>Data</th></tr></thead>
+                <tbody>
+                  <template x-for="t in data.topTools" :key="t.name"><tr><td class="font-medium" x-text="t.name"></td><td x-text="t.downloads"></td><td x-text="fmtBytes(t.bytes)"></td></tr></template>
+                  <tr x-show="!data.topTools.length"><td colspan="3" class="text-center text-slate-500">No downloads in this period.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-header"><span class="section-title">Busiest agents</span></div>
+            <div class="table-wrap">
+              <table class="data-table" style="min-width: 0">
+                <thead><tr><th>Agent</th><th>Downloads</th><th>Data</th></tr></thead>
+                <tbody>
+                  <template x-for="t in data.topAgents" :key="t.name"><tr><td class="font-medium" x-text="t.name"></td><td x-text="t.downloads"></td><td x-text="fmtBytes(t.bytes)"></td></tr></template>
+                  <tr x-show="!data.topAgents.length"><td colspan="3" class="text-center text-slate-500">No downloads in this period.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <div class="grid gap-6 lg:grid-cols-2">
+          <section class="panel">
+            <div class="panel-header"><span class="section-title">Unmet demand</span><span class="field-help">Still waiting for a binary</span></div>
+            <div class="table-wrap">
+              <table class="data-table" style="min-width: 0">
+                <thead><tr><th>Tool</th><th>Asks</th><th>Agents</th><th>Waiting</th></tr></thead>
+                <tbody>
+                  <template x-for="d in data.unmet" :key="d.name">
+                    <tr><td class="font-medium" x-text="d.name"></td><td x-text="d.asks"></td><td x-text="d.agents"></td><td x-text="fmtAgo(d.oldest).replace(' ago','')"></td></tr>
+                  </template>
+                  <tr x-show="!data.unmet.length"><td colspan="4" class="text-center text-slate-500">Every request has been answered.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="border-t px-4 py-3" x-show="data.unmet.length"><a class="btn-primary btn-sm" th:href="@{/}">Answer them</a></div>
+          </section>
+          <section class="panel">
+            <div class="panel-header"><span class="section-title">Requests</span><span class="field-help" x-text="'created in this period: ' + data.funnel.created"></span></div>
+            <div class="panel-body grid gap-3">
+              <template x-for="row in [
+                ['Fulfilled', data.funnel.fulfilled, 'bg-brand-500'],
+                ['of which answered by the catalog on the spot', data.funnel.answeredInstantly, 'bg-good-500'],
+                ['Declined', data.funnel.rejected, 'bg-bad-500'],
+                ['Cancelled by the agent', data.funnel.cancelled, 'bg-slate-500'],
+                ['Waiting now', data.funnel.pending, 'bg-warn-500']]" :key="row[0]">
+                <div>
+                  <div class="flex justify-between text-sm"><span x-text="row[0]"></span><span class="font-medium" x-text="row[1]"></span></div>
+                  <div class="mt-1 h-2 overflow-hidden rounded-full bg-slate-700/15">
+                    <div class="h-full rounded-full" :class="row[2]" :style="'width:' + (data.funnel.created ? Math.min(100, row[1] / Math.max(1, data.funnel.created) * 100) : 0) + '%'"></div>
+                  </div>
+                </div>
+              </template>
+              <p class="field-help" x-text="'Catalog: ' + data.catalog.approved + ' approved, ' + data.catalog.discovered + ' awaiting approval, ' + data.catalog.revoked + ' withdrawn. AI descriptions: ' + data.catalog.analysed + ' done, ' + data.catalog.analysisFailed + ' failed.'"></p>
+            </div>
+          </section>
+        </div>
+
+        <section class="panel">
+          <div class="panel-header">
+            <span class="section-title">Recent downloads</span>
+            <a class="btn-secondary btn-sm" :href="base + '/api/admin/stats/downloads.csv?range=' + range"><i data-icon="arrow-down-tray"></i>CSV</a>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>When</th><th>Agent</th><th>Binary</th><th>Via</th><th>Result</th><th>Size</th><th>Took</th></tr></thead>
+              <tbody>
+                <template x-for="e in log.items" :key="e.id">
+                  <tr>
+                    <td x-text="fmtDateTime(e.startedAt)"></td>
+                    <td x-text="e.agent || 'signed link'"></td>
+                    <td><span x-text="e.tool + ' ' + (e.version || '')"></span> <span class="meta-pill ml-1" x-text="platformLabel(e.os, e.arch)"></span></td>
+                    <td x-text="e.channel.toLowerCase()"></td>
+                    <td><span :class="statusBadge(e.outcome)" x-text="e.outcome.toLowerCase()"></span></td>
+                    <td x-text="fmtBytes(e.bytes)"></td>
+                    <td x-text="e.durationMs < 1000 ? e.durationMs + ' ms' : (e.durationMs / 1000).toFixed(1) + ' s'"></td>
+                  </tr>
+                </template>
+                <tr x-show="!log.items.length"><td colspan="7" class="text-center text-slate-500">No downloads yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="flex items-center justify-between border-t px-4 py-3 text-sm" x-show="log.total > log.size">
+            <span class="field-help mt-0" x-text="log.total + ' downloads in total'"></span>
+            <span class="flex gap-2">
+              <button class="btn-secondary btn-sm" type="button" :disabled="log.page === 0" @click="page(-1)">Newer</button>
+              <button class="btn-secondary btn-sm" type="button" :disabled="(log.page + 1) * log.size >= log.total" @click="page(1)">Older</button>
+            </span>
+          </div>
+        </section>
+      </div>
+      </template>
+    </main>
+    <div th:replace="~{fragments/shell :: footer}"></div>
+    <div th:replace="~{fragments/shell :: scripts}"></div>
+  </body>
+</html>

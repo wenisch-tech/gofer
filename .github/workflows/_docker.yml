@@ -1,0 +1,231 @@
+name: Docker
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      image:
+        required: true
+        type: string
+    outputs:
+      digest:
+        description: Pushed image digest
+        value: ${{ jobs.docker.outputs.digest }}
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.sign.outputs.digest }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Set Maven version
+        run: mvn -B versions:set -DnewVersion=${{ inputs.version }} -DgenerateBackupPoms=false
+
+      - name: Build application JAR
+        run: mvn -B -DskipTests package
+
+      - name: Generate build metadata
+        id: build_meta
+        run: echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          driver: docker
+
+      - name: Build Docker image (local)
+        id: docker_build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: true
+          tags: ${{ inputs.image }}:${{ inputs.version }}
+          build-args: |
+            BUILD_DATE=${{ steps.build_meta.outputs.date }}
+            BUILD_VERSION=${{ inputs.version }}
+            BUILD_REVISION=${{ github.sha }}
+
+      - name: Smoke test the image as the chart runs it
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Unprivileged, read-only root file system, no capabilities. S3 is deliberately unreachable:
+          # Gofer must still start, serve its UI and its agent card, and report where it is stuck.
+          docker volume create smoke-data >/dev/null
+          docker run -d --name smoke -p 18080:8080 \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+            -v smoke-data:/app/data \
+            -e S3_ENDPOINT_URL=http://127.0.0.1:1 -e S3_ACCESS_KEY=x -e S3_SECRET_KEY=y \
+            "${{ inputs.image }}:${{ inputs.version }}"
+
+          for i in $(seq 1 60); do
+            if curl -fs http://localhost:18080/actuator/health/readiness >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fs http://localhost:18080/actuator/health/readiness
+          curl -fs http://localhost:18080/login >/dev/null
+          curl -fs http://localhost:18080/.well-known/agent-card.json | grep -q '"protocolVersion"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:18080/mcp -H 'Content-Type: application/json' -d '{}')" = "401"
+          test "$(docker inspect smoke --format '{{.Config.User}}')" = "65532:65532"
+          docker logs smoke 2>&1 | tail -n 5
+          docker rm -f smoke >/dev/null
+
+      - name: Docker metadata (GHCR tags)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ inputs.image }}
+          tags: |
+            type=raw,value=${{ inputs.version }}
+            type=raw,value=latest
+            type=raw,value=main
+            type=sha,format=short,prefix=sha-
+
+      - name: Set up Trivy
+        uses: aquasecurity/setup-trivy@v0.3.1
+
+      - name: Run Trivy scan
+        shell: bash
+        run: |
+          set +e
+          image="${{ inputs.image }}:${{ inputs.version }}"
+          status=1
+
+          for attempt in 1 2 3; do
+            trivy image \
+              --format table \
+              --output trivy-report.txt \
+              --scanners vuln \
+              --vuln-type os,library \
+              --severity CRITICAL,HIGH,MEDIUM \
+              "$image"
+            status=$?
+            if [ "$status" -eq 0 ]; then
+              break
+            fi
+            sleep 10
+          done
+
+          if [ ! -s trivy-report.txt ]; then
+            {
+              echo "Trivy scan could not complete after retries."
+              echo "Image: $image"
+              echo "Exit status: $status"
+            } > trivy-report.txt
+          fi
+
+          exit 0
+
+      - name: Upload Trivy report artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy-report-${{ github.run_id }}
+          path: trivy-report.txt
+
+      - name: Add Trivy report to PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            let report = fs.readFileSync('trivy-report.txt', 'utf8');
+            const maxLen = 60000;
+            if (report.length > maxLen) {
+              report = report.slice(0, maxLen) + '\n... output truncated ...';
+            }
+            const body = [
+              '## Trivy vulnerability report',
+              '',
+              `Image: ${{ inputs.image }}:${{ inputs.version }}`,
+              '',
+              '```text',
+              report,
+              '```'
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body
+            });
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: BuildKit push Docker tags to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: docker_push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            BUILD_DATE=${{ steps.build_meta.outputs.date }}
+            BUILD_VERSION=${{ inputs.version }}
+            BUILD_REVISION=${{ github.sha }}
+
+      - name: Install Cosign
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: sigstore/cosign-installer@v4.1.3
+
+      - name: Sign Docker image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: sign
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="${{ inputs.image }}"
+          version="${{ inputs.version }}"
+          short_sha="${GITHUB_SHA::7}"
+          digest="${{ steps.docker_push.outputs.digest }}"
+          if [ -z "$digest" ]; then
+            echo "Failed to determine image digest from BuildKit push output" >&2
+            exit 1
+          fi
+
+          cosign sign --yes "$image@$digest"
+          for tag in "$image:$version" "$image:latest" "$image:main" "$image:sha-$short_sha"; do
+            cosign sign --yes "$tag"
+          done
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ inputs.image }}
+          subject-digest: ${{ steps.sign.outputs.digest }}

@@ -1,0 +1,1 @@
+org.springframework.boot.EnvironmentPostProcessor=tech.wenisch.gofer.config.GoferEnvironmentPostProcessor
