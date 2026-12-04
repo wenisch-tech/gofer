@@ -8,8 +8,8 @@
     "build:js": "esbuild src/main/frontend/gofer.js --bundle --minify --format=iife --loader:.svg=text --outfile=target/classes/static/js/gofer.js"
   },
   "dependencies": {
-    "alpinejs": "3.17.5",
-    "chart.js": "4.5.1",
+    "alpinejs": "3.17.6",
+    "chart.js": "4.6.2",
     "heroicons": "2.2.0"
   },
   "devDependencies": {
